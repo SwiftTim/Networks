@@ -1,79 +1,34 @@
 """
 NetVision AI — Network Discovery Service
-Discovers interfaces, gateway, ISP path, and local devices.
-Includes Phase 7: Threat Intelligence Overlay.
+Updated for HIERARCHICAL TOPOLOGIES and COMPOUND NODES.
 """
 from __future__ import annotations
 import asyncio
-import json
 import socket
 import subprocess
 import ipaddress
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Optional
 from datetime import datetime
+from loguru import logger
 
 import psutil
 import netifaces
 import requests
-from loguru import logger
 
 from backend.core.config import settings
 from backend.core.websocket_manager import ws_manager
-
-
-# ---------------------------------------------------------------------------#
-#  Threat Intel Helper (Phase 7)                                               #
-# ---------------------------------------------------------------------------#
-
-def check_threat_reputation(ip: str, geo: Dict) -> Dict:
-    """Flag suspicious IPs based on heuristics or API data."""
-    is_suspicious = False
-    reasons = []
-    
-    # Heuristic 1: Data center / Hosting provider
-    org = geo.get("org", "").lower()
-    if any(x in org for x in ["digitalocean", "linode", "m247", "ovh", "choopa"]):
-        is_suspicious = True
-        reasons.append("Hosting/Proxy Node")
-    
-    # Heuristic 2: Suspicious Countries (configurable)
-    if geo.get("countryCode") in ("RU", "CN", "KP", "IR"):
-        is_suspicious = True
-        reasons.append(f"Geopolitical Risk ({geo.get('countryCode')})")
-
-    return {
-        "is_suspicious": is_suspicious,
-        "threat_reasons": reasons,
-        "score": 50 if is_suspicious else 0 
-    }
-
+from backend.services.neighbor_discovery import neighbor_discovery
 
 # ---------------------------------------------------------------------------#
-#  Interface & Gateway Discovery                                               #
+#  Discovery Implementation                                                     #
 # ---------------------------------------------------------------------------#
 
-def get_local_interfaces() -> List[Dict]:
-    interfaces = []
-    stats = psutil.net_if_stats()
-    addrs = psutil.net_if_addrs()
-    for iface, addr_list in addrs.items():
-        if iface not in stats or not stats[iface].isup: continue
-        IPv4 = None
-        MAC = None
-        for a in addr_list:
-            if a.family == socket.AF_INET: IPv4 = {"address": a.address, "netmask": a.netmask}
-            elif a.family == psutil.AF_LINK: MAC = a.address
-        interfaces.append({
-            "name": iface, "mac": MAC, "ipv4": IPv4,
-            "speed_mbps": stats[iface].speed, "duplex": str(stats[iface].duplex), "mtu": stats[iface].mtu,
-        })
-    return interfaces
-
-def get_default_gateway() -> Optional[str]:
+def get_active_interface() -> Optional[str]:
     try:
         gws = netifaces.gateways()
-        return gws.get("default", {}).get(netifaces.AF_INET, [None])[0]
-    except Exception: return None
+        return gws.get("default", {}).get(netifaces.AF_INET, (None, None))[1]
+    except Exception:
+        return None
 
 def get_public_ip_info() -> Dict:
     try:
@@ -82,84 +37,146 @@ def get_public_ip_info() -> Dict:
     except Exception: pass
     return {}
 
-def run_traceroute(target: str = "8.8.8.8", max_hops: int = 15) -> List[Dict]:
+def get_local_interfaces() -> List[Dict]:
+    interfaces = []
+    stats = psutil.net_if_stats()
+    addrs = psutil.net_if_addrs()
+    for iface, addr_list in addrs.items():
+        if iface not in stats or not stats[iface].isup: continue
+        IPv4 = None
+        for a in addr_list:
+            if a.family == socket.AF_INET: IPv4 = {"address": a.address, "netmask": a.netmask}
+        interfaces.append({"name": iface, "ipv4": IPv4})
+    return interfaces
+
+def run_traceroute(target: str = "8.8.8.8") -> List[Dict]:
     hops = []
     try:
-        result = subprocess.run(["traceroute", "-n", "-m", str(max_hops), "-w", "1", target], capture_output=True, text=True, timeout=40)
-        lines = result.stdout.strip().split("\n")[1:]
-        for i, line in enumerate(lines):
+        res = subprocess.run(["traceroute", "-n", "-m", "12", "-w", "1", target], capture_output=True, text=True, timeout=30)
+        for line in res.stdout.strip().split("\n")[1:]:
             parts = line.split()
             if len(parts) < 2: continue
-            ip = None
-            for p in parts[1:]:
-                try: ipaddress.ip_address(p); ip = p; break
-                except ValueError: pass
-            if ip and ip != "*":
-                geo = enrich_ip(ip)
-                threat = check_threat_reputation(ip, geo) # Phase 7
-                hops.append({
-                    "hop": i+1, "ip": ip, "hostname": geo.get("hostname", ""),
-                    "rtt_ms": float(parts[parts.index(ip)+1]) if len(parts) > parts.index(ip)+1 and parts[parts.index(ip)+1].replace('.','').isdigit() else 0,
-                    "asn": geo.get("as", ""), "org": geo.get("org", ""), "country": geo.get("country", ""),
-                    "lat": geo.get("lat"), "lon": geo.get("lon"),
-                    "threat": threat
-                })
-            else: hops.append({"hop": i+1, "ip": "*", "rtt_ms": None})
-    except Exception as e: logger.error(f"Traceroute error: {e}")
+            ip = next((p for p in parts if re_ip.match(p)), None)
+            if ip:
+                hops.append({"hop": parts[0], "ip": ip, "rtt": parts[parts.index(ip)+1] if len(parts) > parts.index(ip)+1 else "0"})
+    except Exception as e: logger.error(f"Trace error: {e}")
     return hops
 
-def enrich_ip(ip: str) -> Dict:
-    try:
-        r = requests.get(f"http://ip-api.com/json/{ip}?fields=66846719", timeout=2)
-        if r.ok: return r.json()
-    except Exception: pass
-    return {}
+import re
+re_ip = re.compile(r"^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$")
 
-def build_topology(interfaces: List[Dict], gateway: Optional[str], tracehops: List[Dict], public_info: Dict) -> Dict:
-    nodes = []; edges = []; added_ips = set()
-    local_ip = next((iface["ipv4"]["address"] for iface in interfaces if iface.get("ipv4") and iface["name"] != "lo"), "127.0.0.1")
-    
-    nodes.append({"data": {"id": "local", "label": socket.gethostname(), "ip": local_ip, "type": "local", "icon": "laptop"}})
-    added_ips.add("local")
+# ---------------------------------------------------------------------------#
+#  Hierarchical Topology Builder                                               #
+# ---------------------------------------------------------------------------#
 
-    prev_id = "local"
+def build_hierarchical_topology(
+    interfaces: List[Dict],
+    gateway: Optional[str],
+    neighbors: List[Dict],
+    tracehops: List[Dict]
+) -> Dict:
+    nodes = []
+    edges = []
+    added_ids = set()
+
+    # 1. Global Hierarchy Nodes (Compound Parents)
+    nodes.append({"data": {"id": "lan_zone", "label": "LOCAL NETWORK", "type": "zone"}})
+    nodes.append({"data": {"id": "isp_zone", "label": "ISP INFRASTRUCTURE", "type": "zone"}})
+
+    # 2. Local Machine
+    local_name = socket.gethostname()
+    nodes.append({
+        "data": {
+            "id": "local_pc", "parent": "lan_zone", "label": local_name, 
+            "type": "local", "icon": "laptop"
+        }
+    })
+    added_ids.add("local_pc")
+
+    # 3. Router (The Parent for the LAN)
     if gateway:
-        nodes.append({"data": {"id": gateway, "label": f"Gateway\n{gateway}", "ip": gateway, "type": "gateway", "icon": "router"}})
-        edges.append({"data": {"id": f"e-local-{gateway}", "source": "local", "target": gateway, "type": "lan"}})
-        added_ips.add(gateway); prev_id = gateway
+        nodes.append({
+            "data": {
+                "id": gateway, "parent": "lan_zone", "label": f"GATEWAY\n{gateway}",
+                "ip": gateway, "type": "router", "icon": "router"
+            }
+        })
+        edges.append({"data": {"id": f"e_pc_gw", "source": "local_pc", "target": gateway, "type": "lan"}})
+        added_ids.add(gateway)
 
+        # 4. LAN Neighbors (Children of the Gateway)
+        for dev in neighbors:
+            if dev["ip"] == gateway: continue
+            nodes.append({
+                "data": {
+                    "id": dev["id"], "parent": gateway, "label": dev["vendor"] or dev["ip"],
+                    "ip": dev["ip"], "mac": dev["mac"], "type": dev["type"], "icon": dev["icon"]
+                }
+            })
+            edges.append({
+                "data": {"id": f"e_gw_{dev['id']}", "source": gateway, "target": dev["id"], "type": "neighbor"}
+            })
+
+    # 5. ISP Hops (Path Visualization)
+    prev_id = gateway or "local_pc"
     for hop in tracehops:
-        ip = hop.get("ip")
-        if not ip or ip == "*" or ip in added_ips: continue
-        threat = hop.get("threat", {})
-        nodes.append({"data": {
-            "id": ip, "label": f"{hop.get('org') or ip}", "ip": ip, "type": "isp-hop",
-            "country": hop.get("country"), "threat_level": "high" if threat.get("is_suspicious") else "low",
-            "threat_reasons": threat.get("threat_reasons", []), "icon": "shield" if threat.get("is_suspicious") else "cloud"
-        }})
-        edges.append({"data": {"id": f"e-{prev_id}-{ip}", "source": prev_id, "target": ip, "type": "isp"}})
-        added_ips.add(ip); prev_id = ip
+        ip = hop["ip"]
+        if ip in added_ids or ip == "*": continue
+        nodes.append({
+            "data": {
+                "id": ip, "parent": "isp_zone", "label": f"ISP HOP\n{ip}",
+                "ip": ip, "type": "isp-hop", "icon": "cloud"
+            }
+        })
+        edges.append({"data": {"id": f"e_{prev_id}_{ip}", "source": prev_id, "target": ip, "type": "wan"}})
+        prev_id = ip
+        added_ids.add(ip)
 
-    return {"nodes": nodes, "edges": edges, "timestamp": datetime.utcnow().isoformat()}
+    return {
+        "nodes": nodes, 
+        "edges": edges, 
+        "timestamp": datetime.utcnow().isoformat()
+    }
 
 class DiscoveryService:
-    def __init__(self): self._topology = {}
+    def __init__(self):
+        self._topology = {}
+
     async def run_continuous(self):
         while True:
-            try: await self.refresh_topology()
-            except Exception as e: logger.error(f"Discovery error: {e}")
+            try:
+                await self.refresh_topology()
+            except Exception as e:
+                logger.error(f"Hierarchical discovery error: {e}")
             await asyncio.sleep(settings.TOPOLOGY_REFRESH_INTERVAL)
 
     async def refresh_topology(self):
         loop = asyncio.get_event_loop()
-        interfaces = await loop.run_in_executor(None, get_local_interfaces)
-        gateway = await loop.run_in_executor(None, get_default_gateway)
-        public_info = await loop.run_in_executor(None, get_public_ip_info)
+        
+        # Detect active interface
+        iface = await loop.run_in_executor(None, get_active_interface)
+        
+        # Run specialized scans
+        neighbors = []
+        if iface:
+            neighbors = await loop.run_in_executor(None, neighbor_discovery.scan_lan, iface)
+        
+        gateway = await loop.run_in_executor(None, self._get_gw)
         tracehops = await loop.run_in_executor(None, run_traceroute, "8.8.8.8")
-        topology = build_topology(interfaces, gateway, tracehops, public_info)
-        self._topology = topology
-        await ws_manager.broadcast("topology:update", topology)
 
-    def get_topology(self) -> Dict: return self._topology
+        topology = build_hierarchical_topology([], gateway, neighbors, tracehops)
+        self._topology = topology
+        
+        await ws_manager.broadcast("topology:update", topology)
+        logger.info(f"Hierarchical Topology Updated: {len(neighbors)} neighbors found")
+
+    def _get_gw(self) -> Optional[str]:
+        try:
+            gws = netifaces.gateways()
+            return gws["default"][netifaces.AF_INET][0]
+        except: return None
+
+    def get_topology(self) -> Dict:
+        return self._topology
 
 discovery_service = DiscoveryService()
