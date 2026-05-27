@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NetVision AI — Platinum Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/cytoscape/dist/cytoscape.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/animate.css/4.1.1/animate.min.css" />
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&family=JetBrains+Mono&display=swap');
+
+        :root {
+            --bg: #030712;
+            --glass: rgba(15, 23, 42, 0.8);
+            --cyan: #06b6d4;
+            --purple: #8b5cf6;
+        }
+
+        body {
+            background: var(--bg);
+            color: #f8fafc;
+            font-family: 'Inter', sans-serif;
+            overflow: hidden;
+            margin: 0;
+        }
+
+        .glass {
+            background: var(--glass);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.05);
+        }
+
+        .glow {
+            text-shadow: 0 0 15px rgba(6, 182, 212, 0.5);
+        }
+
+        #cy {
+            width: 100%;
+            height: 100%;
+            transition: all 0.5s ease;
+        }
+
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+
+        .threat-tag {
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+
+            0%,
+            100% {
+                opacity: 1;
+            }
+
+            50% {
+                opacity: 0.5;
+            }
+        }
+    </style>
+</head>
+
+<body>
+    <div id="root"></div>
+
+    <script>
+        const { useState, useEffect, useRef } = React;
+
+        function App() {
+            const [connected, setConnected] = useState(false);
+            const [topology, setTopology] = useState({ nodes: [], edges: [] });
+            const [metrics, setMetrics] = useState(null);
+            const [anomalies, setAnomalies] = useState([]);
+            const [selectedNode, setSelectedNode] = useState(null);
+            const [diagnosis, setDiagnosis] = useState(null);
+            const [view, setView] = useState('map'); // 'map' | 'twin' | 'intelligence'
+            const [simulating, setSimulating] = useState(false);
+            const cyRef = useRef(null);
+            const containerRef = useRef(null);
+
+            useEffect(() => {
+                const ws = new WebSocket(`ws://${window.location.hostname}:8000/ws`);
+                ws.onopen = () => setConnected(true);
+                ws.onclose = () => setConnected(false);
+                ws.onmessage = (e) => {
+                    const { event, data } = JSON.parse(e.data);
+                    if (event === 'topology:update') setTopology(data);
+                    if (event === 'metrics:live') setMetrics(data);
+                    if (event === 'anomaly:detected') setAnomalies(prev => [data, ...prev].slice(0, 5));
+                };
+                return () => ws.close();
+            }, []);
+
+            useEffect(() => {
+                fetch(`http://${window.location.hostname}:8000/api/v1/anomalies/diagnose`).then(r => r.json()).then(setDiagnosis).catch(console.error);
+                const inter = setInterval(() => {
+                    fetch(`http://${window.location.hostname}:8000/api/v1/anomalies/diagnose`).then(r => r.json()).then(setDiagnosis).catch(console.error);
+                }, 10000);
+                return () => clearInterval(inter);
+            }, []);
+
+            useEffect(() => {
+                if (!containerRef.current) return;
+                cyRef.current = cytoscape({
+                    container: containerRef.current,
+                    style: [
+                        {
+                            selector: 'node', style: {
+                                'label': 'data(label)', 'color': '#94a3b8', 'font-size': '9px',
+                                'background-color': '#1e293b', 'border-color': '#334155', 'border-width': 1,
+                                'width': 25, 'height': 25, 'text-valign': 'bottom', 'text-margin-y': 4
+                            }
+                        },
+                        { selector: 'node[type="local"]', style: { 'width': 35, 'height': 35, 'border-color': '#06b6d4', 'border-width': 2
+            }},
+        { selector: 'node[threat_level="high"]', style: { 'border-color': '#ef4444', 'border-width': 2, 'background-color': '#450a0a' } },
+        { selector: 'edge', style: { 'width': 1, 'line-color': '#334155', 'curve-style': 'bezier', 'target-arrow-shape': 'triangle', 'target-arrow-color': '#334155' } }
+                    ],
+        elements: []
+                });
+        cyRef.current.on('tap', 'node', (e) => setSelectedNode(e.target.data()));
+            }, []);
+
+        useEffect(() => {
+            if (cyRef.current && topology.nodes.length) {
+                cyRef.current.elements().remove();
+                cyRef.current.add([...topology.nodes, ...topology.edges]);
+                cyRef.current.layout({ name: 'breadthfirst', padding: 80 }).run();
+            }
+        }, [topology]);
+
+        const runSimulation = (nodeId) => {
+            setSimulating(true);
+            fetch(`http://${window.location.hostname}:8000/api/v1/twin/simulate`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ node_id: nodeId })
+            }).then(r => r.json()).then(rep => {
+                alert(`Simulation Result: ${rep.impact}\nRecommendation: ${rep.recommendation}`);
+                setSimulating(false);
+            });
+        };
+
+        return React.createElement('div', { className: 'h-screen flex flex-col' },
+            // NAV
+            React.createElement('nav', { className: 'h-14 flex items-center px-6 glass border-b border-white/5 z-50' },
+                React.createElement('div', { className: 'flex items-center gap-3 font-bold text-cyan-400 glow' },
+                    React.createElement('div', { className: 'w-7 h-7 bg-cyan-500/20 rounded flex items-center justify-center border border-cyan-500/40 text-xs' }, 'NV'),
+                    'NetVision AI'
+                ),
+                React.createElement('div', { className: 'flex-1 flex justify-center gap-1' },
+                    ['map', 'twin', 'intelligence'].map(v =>
+                        React.createElement('button', {
+                            key: v, onClick: () => setView(v),
+                            className: `px-4 py-1 rounded text-[10px] font-bold uppercase transition-all ${view === v ? 'bg-cyan-500 text-black shadow-lg shadow-cyan-500/20' : 'text-slate-400 hover:text-white'}`
+                        }, v)
+                    )
+                ),
+                metrics && React.createElement('div', { className: 'flex gap-6 text-[10px] font-mono mr-6 text-slate-400' },
+                    React.createElement('span', null, `↓ ${metrics.total_recv_mbps.toFixed(1)} Mbps`),
+                    React.createElement('span', null, `LAT ${metrics.latency_ms?.toFixed(0)} ms`)
+                ),
+                React.createElement('div', { className: `w-2 h-2 rounded-full ${connected ? 'bg-cyan-400 animate-pulse' : 'bg-red-500'}` })
+            ),
+
+            // CONTENT
+            React.createElement('main', { className: 'flex-1 flex overflow-hidden' },
+                // SIDEBAR
+                React.createElement('aside', { className: 'w-72 glass border-r border-white/5 flex flex-col p-5' },
+                    diagnosis && React.createElement('div', { className: 'mb-8 animate__animated animate__fadeIn' },
+                        React.createElement('h3', { className: 'text-[9px] font-bold text-slate-500 uppercase tracking-widest mb-3' }, 'Autonomous Reasoning'),
+                        React.createElement('div', { className: `p-3 rounded border text-[11px] leading-relaxed ${diagnosis.status === 'HEALTHY' ? 'bg-cyan-500/5 border-cyan-500/20 text-cyan-200' : 'bg-orange-500/5 border-orange-500/20 text-orange-200'}` },
+                            diagnosis.diagnostic
+                        ),
+                        React.createElement('div', { className: 'mt-2 text-[9px] text-slate-500 italic' }, `Action: ${diagnosis.suggested_action}`)
+                    ),
+                    selectedNode && React.createElement('div', { className: 'mb-6 animate__animated animate__slideInUp' },
+                        React.createElement('h3', { className: 'text-[9px] font-bold text-slate-500 uppercase tracking-widest mb-3' }, 'Intelligent Node Analysis'),
+                        React.createElement('div', { className: 'text-sm font-bold truncate' }, selectedNode.label.split('\n')[0]),
+                        React.createElement('div', { className: 'text-[10px] font-mono text-cyan-400 mb-4' }, selectedNode.ip),
+                        selectedNode.threat_level === 'high' && React.createElement('div', { className: 'p-2 bg-red-500/10 border border-red-500/30 rounded text-[10px] text-red-200 mb-3 threat-tag' },
+                            '⚠️ SEC-RISK: ' + selectedNode.threat_reasons.join(', ')
+                        ),
+                        view === 'twin' && React.createElement('button', {
+                            onClick: () => run_simulation(selectedNode.id),
+                            disabled: simulating,
+                            className: 'w-full py-2 bg-white/5 border border-white/10 rounded text-[10px] font-bold hover:bg-white/10'
+                        }, simulating ? 'CALCULATING...' : 'SIMULATE NODE FAILURE')
+                    ),
+                    React.createElement('div', { className: 'flex-1' },
+                        React.createElement('h3', { className: 'text-[9px] font-bold text-slate-500 uppercase tracking-widest mb-3' }, 'Security Anomalies'),
+                        anomalies.map((a, i) => React.createElement('div', { key: i, className: 'text-[10px] p-2 bg-white/5 border-l-2 border-orange-500 mb-2' }, a.description))
+                    )
+                ),
+                // MAIN
+                React.createElement('div', { className: 'flex-1 relative' },
+                    React.createElement('div', { ref: containerRef, id: 'cy', className: view === 'map' || view === 'twin' ? '' : 'hidden' }),
+                    view === 'intelligence' && React.createElement('div', { className: 'p-10 grid grid-cols-2 gap-6' },
+                        [1, 2, 3, 4].map(i => React.createElement('div', { key: i, className: 'h-48 glass rounded-xl flex items-center justify-center text-slate-700 text-xs italic' }, 'Predictive Matrix ' + i))
+                    )
+                )
+            )
+        );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(React.createElement(App));
+    </script>
+</body>
+
+</html>
