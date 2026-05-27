@@ -113,7 +113,15 @@ class ReasoningEngine:
         if bandwidth > 500: issues.append("Network Saturation (High Throughput)")
 
         # Anomaly Integration
-        recent_count = len([a for a in anomalies if (datetime.utcnow() - datetime.fromisoformat(a.timestamp)).seconds < 300])
+        recent_count = 0
+        now = datetime.utcnow()
+        for a in anomalies:
+            # Handle both ORM objects (datetime) and raw dicts (string)
+            ts = a.timestamp if hasattr(a, 'timestamp') else a.get('timestamp')
+            if isinstance(ts, str): ts = datetime.fromisoformat(ts)
+            if ts and (now - ts).total_seconds() < 300:
+                recent_count += 1
+        
         if recent_count > 0:
             issues.append(f"{recent_count} recent behavioral anomalies detected.")
 

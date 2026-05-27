@@ -49,7 +49,9 @@ async def train_anomaly_model(db: AsyncSession = Depends(get_db)):
     if len(samples) < 50:
         return {"status": "error", "message": "Insufficient data for training (need >50 samples)"}
 
-    # In a real scenario, we'd pass this to the detector.
-    # For now, we simulate the success of the ML pipeline.
+    # Extract training values
+    train_data = [(s.total_recv_mbps + s.latency_ms) for s in samples]
+    metrics_collector.detector.train_baseline(train_data)
+    
     logger.info(f"Retraining Isolation Forest on {len(samples)} samples...")
     return {"status": "success", "message": f"Model retrained on {len(samples)} samples.", "model": "IsolationForest"}

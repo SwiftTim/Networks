@@ -35,10 +35,12 @@ async def lifespan(app: FastAPI):
 
     # Start Passive Sniffer (Scapy)
     try:
-        sniffer = PassiveSniffer(ws_manager, discovery_service)
-        sniffer.start(interface="eth0")
+        from backend.services import sniffer as sniffer_mod
+        iface = discovery_service._get_iface() or "eth0"
+        sniffer_mod.sniffer = PassiveSniffer(ws_manager, discovery_service)
+        sniffer_mod.sniffer.start(interface=iface)
     except Exception as e:
-        logger.warning(f"Passive Sniffer failed to start (Root req?): {e}")
+        logger.warning(f"Passive Sniffer failed to start on {iface}: {e}")
 
     logger.info("✅ Background collectors started")
     yield

@@ -15,6 +15,7 @@ class PassiveSniffer:
         self._thread = None
         self._stop_event = threading.Event()
         self.observed_metadata = {} # IP -> {last_seen, info}
+        self.discovered_ips = {} # IP -> MAC
 
     def start(self, interface: str = "eth0"):
         self._thread = threading.Thread(target=self._run, args=(interface,), daemon=True)
@@ -44,10 +45,8 @@ class PassiveSniffer:
             except: pass
 
     def _handle_discovery(self, ip: str, mac: str, source: str):
-        # Notify discovery service of a new target if it's new
-        # This will trigger a delta update (future phase)
-        # For now, we update internal metadata
         self.observed_metadata[ip] = {"mac": mac, "last_seen": datetime.utcnow().isoformat()}
+        self.discovered_ips[ip] = mac
         # logger.debug(f"[Passive] Detected {ip} ({mac}) via {source}")
 
     def get_metadata(self, ip: str) -> dict:

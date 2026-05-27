@@ -34,7 +34,7 @@ def get_public_ip_info() -> Dict:
     except Exception: pass
     return {}
 
-def run_traceroute_full(target: str = "8.8.8.8") -> List[Dict]:
+def run_traceroute(target: str = "8.8.8.8") -> List[Dict]:
     hops = []
     try:
         # Use -n for numeric, -q 1 for speed
@@ -148,9 +148,21 @@ class DiscoveryService:
         if iface:
             neighbors = await loop.run_in_executor(None, neighbor_discovery.scan_lan, iface)
             
-        tracehops = await loop.run_in_executor(None, run_traceroute_full, "8.8.8.8")
+        tracehops = await loop.run_in_executor(None, run_traceroute, "8.8.8.8")
         wifi_aps = await loop.run_in_executor(None, inference_engine.scan_wifi_infrastructure)
         public_info = await loop.run_in_executor(None, get_public_ip_info)
+
+        # 2.5 Merge Passive Discoveries
+        from backend.services import sniffer
+        if sniffer.sniffer:
+            passive_ips = sniffer.sniffer.discovered_ips
+            existing_ips = {n["ip"] for n in neighbors}
+            for ip, mac in passive_ips.items():
+                if ip not in existing_ips:
+                    neighbors.append({
+                        "id": f"dev-{ip.replace('.', '_')}", "ip": ip, "mac": mac, 
+                        "vendor": "Inferred (Passive)", "type": "endpoint", "icon": "monitor"
+                    })
 
         # 3. Build Truth
         topology = build_actual_topology(neighbors, tracehops, wifi_aps, public_info)
