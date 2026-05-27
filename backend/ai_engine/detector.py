@@ -1,113 +1,66 @@
 """
-NetVision AI — Statistical Anomaly Detection Engine
-Zero-dependency implementation using Z-Score and Rolling Statistics.
-Works without sklearn.
+NetVision AI — Anomaly Detection Engine
+Hybrid approach: Statistical Z-Score + ML-based Isolation Forest.
 """
 from __future__ import annotations
-import math
-from collections import deque
+import numpy as np
 from datetime import datetime
 from typing import List, Dict, Optional
 from loguru import logger
 
+try:
+    from sklearn.ensemble import IsolationForest
+    HAS_SKLEARN = True
+except ImportError:
+    HAS_SKLEARN = False
+    logger.warning("scikit-learn not found. Falling back to Statistical Deviation Engine.")
 
 class AnomalyDetector:
-    """
-    Real-time anomaly detector using Rolling Z-Score.
-    Identifies outliers in traffic volume and latency based on statistical deviation.
-    """
-    MIN_SAMPLES = 20
-
-    def __init__(self, window_size: int = 100, threshold: float = 3.0):
+    """Detects abnormal traffic and latency behavior."""
+    
+    def __init__(self, window_size: int = 50):
         self.window_size = window_size
-        self.threshold = threshold  # Z-Score threshold (default 3.0 = 99.7% confidence)
-        self._buffer: deque = deque(maxlen=window_size)
-        self._recent_anomalies: List[Dict] = []
+        self.history = []
+        self.model = None
+        if HAS_SKLEARN:
+            self.model = IsolationForest(contamination=0.05, random_state=42)
 
-    def ingest(self, metrics: Dict) -> Optional[Dict]:
-        """
-        Feed a new metrics snapshot into the detector.
-        Returns an anomaly report if detected, else None.
-        """
-        # Feature extraction
-        try:
-            sent = metrics.get("total_sent_mbps", 0) or 0
-            recv = metrics.get("total_recv_mbps", 0) or 0
-            lat = metrics.get("latency_ms") or 0
-            # Combined volume feature
-            volume = sent + recv
-            features = {"volume": volume, "latency": lat}
-        except Exception:
-            return None
-
-        # Check for anomalies if we have enough baseline
-        report = None
-        if len(self._buffer) >= self.MIN_SAMPLES:
-            report = self._check_anomalies(features, metrics)
-
-        # Update baseline
-        self._buffer.append(features)
+    def analyze(self, metrics: Dict) -> Optional[Dict]:
+        """Analyze a sample for anomalies."""
+        val = metrics.get('total_recv_mbps', 0) + metrics.get('latency_ms', 0)
+        self.history.append(val)
         
-        if report:
-            self._recent_anomalies.append(report)
-            if len(self._recent_anomalies) > 100:
-                self._recent_anomalies.pop(0)
-            logger.warning(f"⚠️  Anomaly detected: {report['description']} (score={report['score']})")
+        if len(self.history) < 10: return None
+        if len(self.history) > self.window_size: self.history.pop(0)
+
+        # 1. ML-Based Isolation Forest (if available)
+        if HAS_SKLEARN and len(self.history) >= 20:
+            try:
+                X = np.array(self.history).reshape(-1, 1)
+                self.model.fit(X)
+                score = self.model.predict([[val]])[0]
+                if score == -1: # Anomaly detected
+                    return self._create_alert(metrics, "Isolation Forest", "Behavioral Outlier")
+            except Exception as e:
+                logger.error(f"ML Anomaly detection failed: {e}")
+
+        # 2. Statistical Fallback (Rolling Z-Score)
+        arr = np.array(self.history)
+        mu = np.mean(arr)
+        sigma = np.std(arr)
         
-        return report
-
-    def _check_anomalies(self, current: Dict, metrics: Dict) -> Optional[Dict]:
-        """Calculate Z-Scores for volume and latency."""
-        volumes = [f["volume"] for f in self._buffer]
-        latencies = [f["latency"] for f in self._buffer if f["latency"]]
-
-        # 1. Volume Anomaly
-        vol_mean = sum(volumes) / len(volumes)
-        vol_std = math.sqrt(sum((x - vol_mean) ** 2 for x in volumes) / len(volumes))
-        vol_z = (current["volume"] - vol_mean) / vol_std if vol_std > 0.01 else 0
-
-        # 2. Latency Anomaly
-        lat_z = 0
-        if current["latency"] and latencies:
-            lat_mean = sum(latencies) / len(latencies)
-            lat_std = math.sqrt(sum((x - lat_mean) ** 2 for x in latencies) / len(latencies))
-            lat_z = (current["latency"] - lat_mean) / lat_std if lat_std > 1.0 else 0
-
-        # Determine severity
-        max_z = max(abs(vol_z), abs(lat_z))
-        if max_z < self.threshold:
-            return None
-
-        # Build report
-        category = "traffic" if abs(vol_z) > abs(lat_z) else "routing"
-        severity = "critical" if max_z > 6.0 else "high" if max_z > 4.5 else "medium"
+        if sigma > 0:
+            z_score = abs(val - mu) / sigma
+            if z_score > 3.0: # 3 Sigma threshold
+                return self._create_alert(metrics, "Z-Score", "Statistical Spikes")
         
-        desc = ""
-        if category == "traffic":
-            desc = "Sudden traffic spike detected" if vol_z > 0 else "Unexpected traffic drop"
-        else:
-            desc = f"Path latency anomaly: {current['latency']:.1f}ms (vs ~{lat_mean:.1f}ms)"
+        return None
 
+    def _create_alert(self, metrics: Dict, method: str, type_label: str) -> Dict:
         return {
             "timestamp": datetime.utcnow().isoformat(),
-            "severity": severity,
-            "category": category,
-            "description": desc,
-            "score": round(max_z, 2),
-            "metrics_snapshot": {
-                "sent_mbps": round(metrics.get("total_sent_mbps", 0), 3),
-                "recv_mbps": round(metrics.get("total_recv_mbps", 0), 3),
-                "latency_ms": current["latency"],
-            },
-        }
-
-    def get_recent(self, limit: int = 20) -> List[Dict]:
-        return list(reversed(self._recent_anomalies[-limit:]))
-
-    def get_status(self) -> Dict:
-        return {
-            "active": True,
-            "buffer_size": len(self._buffer),
-            "threshold": self.threshold,
-            "recent_count": len(self._recent_anomalies),
+            "type": type_label,
+            "method": method,
+            "description": f"Detected abnormal state via {method}. Latency/Traffic deviation detected.",
+            "severity": "high" if metrics.get('latency_ms', 0) > 150 else "medium"
         }

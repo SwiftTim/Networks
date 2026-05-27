@@ -54,15 +54,31 @@ class InferenceEngine:
         """Convert nmcli wifi list into topology infrastructure nodes."""
         aps = []
         try:
+            # -t for tabular, -f for specific fields
+            # We avoid : split by using a different delimiter if possible, 
+            # but nmcli -t uses :. We must parse BSSID as first 6 fields.
             res = subprocess.run(["nmcli", "-t", "-f", "BSSID,SSID,SIGNAL,CHAN,SECURITY", "dev", "wifi"], capture_output=True, text=True, timeout=10)
             lines = res.stdout.strip().split("\n")
             for line in lines:
-                parts = line.split(':')
+                # Example: D8\:32\:14\:BA\:F6\:70:Samsung A15:100:11:WPA1 WPA2
+                # Note: nmcli escapes colons in BSSID with backslashes
+                parts = line.split(":")
                 if len(parts) < 5: continue
-                # Reassemble BSSID because of colon splitting
-                bssid = ":".join(parts[0:6])
-                ssid = parts[6]
-                signal = parts[7]
+                
+                # Extract BSSID (the first part might contain escapes)
+                # But since we used -t, it's delimited. 
+                # Let's use a regex to be safe.
+                bssid_match = re.search(r"([0-9a-f:]{17,19})", line, re.I)
+                if not bssid_match: continue
+                bssid = bssid_match.group(1).replace("\\", "")
+                
+                # Finding the rest of the parts by stripping the BSSID from the start
+                remaining = line[line.find(bssid_match.group(1)) + len(bssid_match.group(1)) + 1:]
+                rem_parts = remaining.split(":")
+                if len(rem_parts) < 3: continue
+                
+                ssid = rem_parts[0]
+                signal = rem_parts[1]
                 aps.append({
                     "id": f"ap-{bssid.replace(':', '')}",
                     "bssid": bssid,

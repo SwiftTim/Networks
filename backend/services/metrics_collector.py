@@ -29,7 +29,7 @@ class MetricsCollector:
         self._prev_time: float = time.monotonic()
         self._rolling_latency: List[float] = []
         self._save_counter = 0
-        self.detector = AnomalyDetector(window_size=200, threshold=3.5)
+        self.detector = AnomalyDetector(window_size=200)
 
     async def run_continuous(self):
         # Allow time for DB initialization
@@ -39,7 +39,7 @@ class MetricsCollector:
                 metrics = await self._collect()
                 
                 # 1. Run AI Anomaly Detection
-                report = self.detector.ingest(metrics)
+                report = self.detector.analyze(metrics)
                 if report:
                     await self._handle_anomaly(report)
 

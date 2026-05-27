@@ -14,6 +14,7 @@ from backend.core.db import init_db
 from backend.core.websocket_manager import ws_manager
 from backend.services.discovery_service import discovery_service
 from backend.services.metrics_collector import metrics_collector
+from backend.services.sniffer import PassiveSniffer
 
 
 @asynccontextmanager
@@ -31,6 +32,13 @@ async def lifespan(app: FastAPI):
     # Start background services
     asyncio.create_task(discovery_service.run_continuous())
     asyncio.create_task(metrics_collector.run_continuous())
+
+    # Start Passive Sniffer (Scapy)
+    try:
+        sniffer = PassiveSniffer(ws_manager, discovery_service)
+        sniffer.start(interface="eth0")
+    except Exception as e:
+        logger.warning(f"Passive Sniffer failed to start (Root req?): {e}")
 
     logger.info("✅ Background collectors started")
     yield

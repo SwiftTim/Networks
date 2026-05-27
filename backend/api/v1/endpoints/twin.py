@@ -21,8 +21,9 @@ async def run_simulation(req: SimulationRequest):
 @router.get("/state")
 async def get_twin_state():
     """Return the current logical state of the network twin."""
+    topo = discovery_service.get_topology() or {}
     return {
         "status": "synchronized",
-        "last_sync": discovery_service.get_topology().get("timestamp"),
+        "last_sync": topo.get("timestamp"),
         "active_simulations": len(twin_engine.active_simulations)
     }
