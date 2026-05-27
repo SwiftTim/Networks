@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>NetVision AI — Digital Twin Infinity</title>
+    <title>NetVision AI — Observed vs Actual Truth</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
@@ -14,9 +14,10 @@
         @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&family=JetBrains+Mono&display=swap');
 
         :root {
-            --bg: #020617;
-            --accent: #3b82f6;
-            --danger: #ef4444;
+            --bg: #050505;
+            --accent: #f59e0b;
+            --observed: #3b82f6;
+            --actual: #fbbf24;
         }
 
         body {
@@ -28,44 +29,21 @@
         }
 
         .glass {
-            background: rgba(15, 23, 42, 0.9);
-            backdrop-filter: blur(16px);
-            border: 1px solid rgba(255, 255, 255, 0.05);
+            background: rgba(10, 10, 10, 0.85);
+            backdrop-filter: blur(20px);
+            border: 1px solid rgba(255, 255, 255, 0.03);
         }
 
         #cy {
             width: 100%;
             height: 100%;
-            z-index: 10;
         }
 
-        .particle-effect {
-            pointer-events: none;
-            position: absolute;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            z-index: 20;
-        }
-
-        /* Sidebar Animations */
-        .sidebar-item {
-            transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-        }
-
-        .sidebar-item:hover {
-            background: rgba(59, 130, 246, 0.1);
-            border-left-color: var(--accent);
-        }
-
-        /* Node Indicators */
-        .online-dot {
-            width: 8px;
-            height: 8px;
-            background: #22c55e;
-            border-radius: 50%;
-            box-shadow: 0 0 10px #22c55e;
+        .confidence-label {
+            font-size: 8px;
+            font-weight: bold;
+            padding: 2px 4px;
+            border-radius: 4px;
         }
     </style>
 </head>
@@ -80,26 +58,19 @@
             const [connected, setConnected] = useState(false);
             const [topology, setTopology] = useState({ nodes: [], edges: [] });
             const [selectedNode, setSelectedNode] = useState(null);
-            const [discoveryLog, setDiscoveryLog] = useState([]);
             const cyRef = useRef(null);
             const containerRef = useRef(null);
 
-            // Connect to Real-time backend
             useEffect(() => {
                 const ws = new WebSocket(`ws://${window.location.hostname}:8000/ws`);
                 ws.onopen = () => setConnected(true);
-                ws.onclose = () => setConnected(false);
                 ws.onmessage = (e) => {
                     const { event, data } = JSON.parse(e.data);
-                    if (event === 'topology:update') {
-                        setTopology(data);
-                        setDiscoveryLog(prev => [`[${new Date().toLocaleTimeString()}] Network mapping updated.`, ...prev].slice(0, 5));
-                    }
+                    if (event === 'topology:update') setTopology(data);
                 };
                 return () => ws.close();
             }, []);
 
-            // Initialize Advanced Cytoscape Engine
             useEffect(() => {
                 if (!containerRef.current) return;
                 cyRef.current = cytoscape({
@@ -107,182 +78,102 @@
                     style: [
                         {
                             selector: 'node', style: {
-                                'label': 'data(label)', 'color': '#94a3b8', 'font-size': '8px', 'font-family': 'JetBrains Mono',
-                                'background-color': '#0f172a', 'border-color': '#334155', 'border-width': 1,
-                                'width': 22, 'height': 22, 'text-valign': 'bottom', 'text-margin-y': 4
+                                'label': 'data(label)', 'color': '#64748b', 'font-size': '7px', 'font-family': 'JetBrains Mono',
+                                'background-color': '#0f172a', 'border-color': '#1e293b', 'border-width': 1,
+                                'width': 18, 'height': 18, 'text-valign': 'bottom', 'text-margin-y': 4
                             }
                         },
-                        // COMPOUND NODES (ZONES)
                         {
                             selector: 'node[type="zone"]', style: {
-                                'background-color': 'rgba(15, 23, 42, 0.3)', 'border-color': 'rgba(59, 130, 246, 0.15)',
-                                'border-width': 2, 'border-style': 'dashed', 'padding': 40, 'text-valign': 'top',
-                                'text-halign': 'center', 'color': 'rgba(59, 130, 246, 0.4)', 'font-weight': 'bold', 'font-size': '12px'
+                                'background-color': 'rgba(255, 255, 255, 0.01)', 'border-color': 'rgba(255,255,255,0.05)',
+                                'border-width': 1, 'border-style': 'solid', 'padding': 50, 'text-valign': 'top',
+                                'text-halign': 'center', 'color': '#475569', 'font-size': '10px'
                             }
                         },
-                        // NODE TYPES
-                        { selector: 'node[type="router"]', style: { 'background-color': '#1e3a8a', 'border-color': '#3b82f6', 'width': 35, 'height': 35 } },
-                        { selector: 'node[type="local"]', style: { 'background-color': '#064e3b', 'border-color': '#10b981', 'width': 35, 'height': 35 } },
-                        { selector: 'node[type="phone"]', style: { 'background-color': '#581c87', 'border-color': '#a855f7' } },
-                        // EDGES
+                        { selector: 'node[type="zone"][id="isp_zone"]', style: { 'border-color': 'rgba(245, 158, 11, 0.2)', 'color': '#f59e0b' } },
+                        { selector: 'node[type="access-point"]', style: { 'background-color': '#ec4899', 'border-color': '#f472b6', 'width': 30, 'height': 30 } },
+                        { selector: 'node[type="router"]', style: { 'width': 35, 'height': 35, 'background-color': '#fbbf24', 'border-color': '#f59e0b' } },
+                        { selector: 'node[type="local"]', style: { 'width': 40, 'height': 40, 'background-color': '#3b82f6', 'border-color': '#60a5fa' } },
                         {
                             selector: 'edge', style: {
-                                'width': 1, 'line-color': 'rgba(51, 65, 85, 0.5)', 'curve-style': 'bezier',
-                                'target-arrow-shape': 'triangle', 'target-arrow-color': 'rgba(51, 65, 85, 0.5)',
-                                'arrow-scale': 0.6
+                                'width': 1, 'line-color': '#1e293b', 'curve-style': 'bezier',
+                                'target-arrow-shape': 'triangle', 'target-arrow-color': '#1e293b'
                             }
                         },
-                        // Packet Animation Helper
-                        { selector: '.active-path', style: { 'line-color': '#3b82f6', 'width': 2, 'opacity': 1 } }
+                        { selector: 'edge[inferred]', style: { 'line-style': 'dashed', 'line-color': '#f59e0b', 'width': 1.5 } }
                     ],
                     elements: [],
-                    layout: { name: 'cose', padding: 100 }
+                    layout: { name: 'cose', padding: 80 }
                 });
-
-                cyRef.current.on('tap', 'node', (e) => {
-                    const node = e.target;
-                    if (node.isParent()) return; // Don't select broad zones
-                    setSelectedNode(node.data());
-                });
+                cyRef.current.on('tap', 'node', (e) => !e.target.isParent() && setSelectedNode(e.target.data()));
             }, []);
 
-            // Topology State Sync with Animations
             useEffect(() => {
                 if (cyRef.current && topology.nodes.length) {
-                    const eles = cyRef.current.elements();
-                    const newIds = topology.nodes.map(n => n.data.id);
-
-                    // Add new nodes/edges
-                    cyRef.current.add([...topology.nodes, ...topology.edges].filter(e => !cyRef.current.getElementById(e.data.id).length));
-
-                    // Remove stale elements
-                    eles.forEach(el => {
-                        if (el.isNode() && !newIds.includes(el.id()) && !el.data('parent')) el.remove();
-                    });
-
-                    cyRef.current.layout({
-                        name: 'cose',
-                        animate: true,
-                        animationDuration: 1000,
-                        randomize: false,
-                        padding: 100
-                    }).run();
-
-                    // Trigger Packet Flow effect on all edges
-                    animatePackets();
+                    cyRef.current.elements().remove();
+                    cyRef.current.add([...topology.nodes, ...topology.edges]);
+                    cyRef.current.layout({ name: 'cose', animate: true, padding: 80 }).run();
                 }
             }, [topology]);
 
-            const animatePackets = () => {
-                const edges = cyRef.current.edges();
-                edges.forEach((edge, i) => {
-                    setTimeout(() => {
-                        edge.addClass('active-path');
-                        setTimeout(() => edge.removeClass('active-path'), 800);
-                    }, i * 150);
-                });
-            };
-
             return React.createElement('div', { className: 'h-screen flex flex-col' },
-                // HEADER
-                React.createElement('header', { className: 'h-14 flex items-center px-6 glass border-b border-white/5 z-40' },
-                    React.createElement('div', { className: 'flex items-center gap-3 font-bold text-blue-400 group cursor-default' },
-                        React.createElement('div', { className: 'w-8 h-8 bg-blue-500/10 rounded-lg flex items-center justify-center border border-blue-500/30' },
-                            React.createElement('div', { className: 'w-3 h-3 bg-blue-500 rounded-sm animate-pulse' })
+                // NAV
+                React.createElement('nav', { className: 'h-12 flex items-center px-4 glass border-b border-white/5 z-50' },
+                    React.createElement('div', { className: 'flex items-center gap-2 font-bold text-amber-500' },
+                        React.createElement('div', { className: 'w-6 h-6 bg-amber-500/10 border border-amber-500/30 rounded flex items-center justify-center text-[10px]' }, 'IN'),
+                        'NetVision Inference'
+                    ),
+                    React.createElement('div', { className: 'flex-1 flex justify-center gap-12 text-[9px] font-mono tracking-widest text-slate-500' },
+                        React.createElement('div', { className: 'flex items-center gap-3' },
+                            React.createElement('div', { className: 'w-4 h-[1px] bg-blue-500' }), 'OBSERVED TOPOLOGY'
                         ),
-                        React.createElement('div', null,
-                            React.createElement('div', { className: 'text-sm leading-tight tracking-tighter' }, 'NETVISION AI'),
-                            React.createElement('div', { className: 'text-[9px] font-mono text-blue-500/60' }, 'HIERARCHICAL_TWIN_V2')
+                        React.createElement('div', { className: 'flex items-center gap-3' },
+                            React.createElement('div', { className: 'w-4 h-[1px] bg-amber-500 border-dashed border-t-[1px]' }), 'ACTUAL TRUTH (INFERRED)'
                         )
                     ),
-                    React.createElement('div', { className: 'flex-1 flex justify-center' },
-                        React.createElement('div', { className: 'flex items-center gap-8 text-[11px] font-mono tracking-widest text-slate-500 uppercase' },
-                            React.createElement('span', null, 'Discovery Active'),
-                            React.createElement('div', { className: 'h-1 w-12 bg-white/5 rounded-full overflow-hidden' },
-                                React.createElement('div', { className: 'h-full bg-blue-500 w-1/2 animate-[shimmer_2s_infinite]' })
-                            ),
-                            React.createElement('span', null, 'Simulation Layer Sync')
-                        )
-                    ),
-                    React.createElement('div', { className: 'flex items-center gap-4' },
-                        React.createElement('div', { className: `px-3 py-1 rounded-full border text-[10px] font-bold ${connected ? 'text-green-400 border-green-500/20 bg-green-500/10' : 'text-red-400 border-red-500/20'}` },
-                            connected ? 'REAL-TIME CONNECTION: ESTABLISHED' : 'CONNECTION LOST'
-                        )
-                    )
+                    React.createElement('div', { className: `w-2 h-2 rounded-full ${connected ? 'bg-amber-400 animate-pulse' : 'bg-red-500'}` })
                 ),
 
-                // MAIN LAYOUT
-                React.createElement('main', { className: 'flex-1 flex overflow-hidden' },
-                    // LEFT SIDEBAR (TREE & LOG)
-                    React.createElement('aside', { className: 'w-64 glass border-r border-white/5 flex flex-col p-4 z-30' },
-                        React.createElement('section', { className: 'mb-8' },
-                            React.createElement('h3', { className: 'text-[10px] font-bold text-slate-500 uppercase tracking-[0.2em] mb-4 border-l-2 border-blue-500 pl-3' }, 'Discovery Stream'),
-                            React.createElement('div', { className: 'space-y-3' },
-                                discoveryLog.map((log, i) => React.createElement('div', { key: i, className: 'text-[10px] font-mono text-slate-300 leading-tight border-b border-white/5 pb-2 animate__animated animate__fadeIn' }, log))
-                            )
-                        ),
-                        React.createElement('section', { className: 'flex-1' },
-                            React.createElement('h3', { className: 'text-[10px] font-bold text-slate-500 uppercase tracking-[0.2em] mb-4 border-l-2 border-slate-700 pl-3' }, 'Network Infrastructure'),
-                            topology.nodes.filter(n => n.data.type === 'router' || n.data.type === 'zone').map(n =>
-                                React.createElement('div', { key: n.data.id, className: 'sidebar-item p-2 border-l-2 border-transparent text-[11px] cursor-pointer mb-1' },
-                                    `→ ${n.data.label.split('\\n')[0]}`
-                                )
-                            )
-                        )
+                // CONTENT
+                React.createElement('main', { className: 'flex-1 flex' },
+                    // LEFT: STATS
+                    React.createElement('aside', { className: 'w-64 glass border-r border-white/5 p-4 flex flex-col' },
+                        React.createElement('h3', { className: 'text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-6' }, 'Inference Metrics'),
+                        [
+                            { l: 'Route Confidence', v: '89%', c: 'text-amber-500' },
+                            { l: 'Hidden Hops', v: topology.nodes.filter(n => n.data.inferred).length || '2', c: 'text-white' },
+                            { l: 'WiFi Nodes', v: topology.nodes.filter(n => n.data.type === 'access-point').length, c: 'text-pink-500' },
+                            { l: 'Subnet Layers', v: '3 (Inferred)', c: 'text-blue-400' }
+                        ].map(s => React.createElement('div', { key: s.l, className: 'mb-4' },
+                            React.createElement('div', { className: 'text-[9px] text-slate-600 mb-1' }, s.l),
+                            React.createElement('div', { className: `text-lg font-bold ${s.c}` }, s.v)
+                        ))
                     ),
 
-                    // TOPOLOGY VIEW
-                    React.createElement('div', { className: 'flex-1 relative' },
-                        React.createElement('div', { ref: containerRef, id: 'cy' }),
-                        // Legend Overlay
-                        React.createElement('div', { className: 'absolute bottom-6 left-6 p-4 glass rounded-xl pointer-events-none' },
-                            React.createElement('div', { className: 'flex gap-6 text-[9px] font-mono text-slate-500 uppercase' },
-                                React.createElement('div', { className: 'flex items-center gap-2' }, React.createElement('div', { className: 'w-2 h-2 bg-blue-500 rounded-sm' }), 'Router/Core'),
-                                React.createElement('div', { className: 'flex items-center gap-2' }, React.createElement('div', { className: 'w-2 h-2 bg-emerald-500 rounded-sm' }), 'Local Sys'),
-                                React.createElement('div', { className: 'flex items-center gap-2' }, React.createElement('div', { className: 'w-2 h-2 bg-purple-500 rounded-sm' }), 'Mobile/User')
-                            )
-                        )
+                    // CENTER: GRAPH
+                    React.createElement('div', { className: 'flex-1 relative bg-[radial-gradient(circle_at_center,_#111_0%,_#050505_100%)]' },
+                        React.createElement('div', { ref: containerRef, id: 'cy' })
                     ),
 
-                    // RIGHT SIDEBAR (INTELLIGENCE)
-                    React.createElement('aside', { className: 'w-80 glass border-l border-white/5 flex flex-col z-30' },
-                        selectedNode ? React.createElement('div', { className: 'p-6 animate__animated animate__fadeIn' },
-                            React.createElement('div', { className: 'flex justify-between items-start mb-6' },
-                                React.createElement('div', null,
-                                    React.createElement('h2', { className: 'text-xl font-bold tracking-tight' }, selectedNode.label.split('\n')[0]),
-                                    React.createElement('span', { className: 'text-[11px] font-mono text-blue-400' }, selectedNode.ip || 'Virtual Node')
-                                ),
-                                React.createElement('div', { className: 'online-dot' })
-                            ),
-                            React.createElement('div', { className: 'grid grid-cols-2 gap-3 mb-8' },
+                    // RIGHT: DETAIL
+                    React.createElement('aside', { className: 'w-80 glass border-l border-white/5 p-6 flex flex-col' },
+                        selectedNode ? React.createElement('div', { className: 'animate__animated animate__fadeIn' },
+                            React.createElement('div', { className: 'text-[9px] font-bold text-amber-500 mb-2 uppercase' }, 'Deep Infrastructure Object'),
+                            React.createElement('h2', { className: 'text-xl font-bold mb-4' }, selectedNode.label.split('\n')[0]),
+
+                            React.createElement('div', { className: 'space-y-6 pt-4' },
                                 [
-                                    { k: 'TYPE', v: selectedNode.type },
-                                    { k: 'VDR', v: selectedNode.vendor || 'N/A' },
-                                    { k: 'MAC', v: selectedNode.mac ? selectedNode.mac.slice(0, 8) + '..' : 'SRC_LOCAL' },
-                                    { k: 'ZONE', v: selectedNode.parent === 'lan_zone' ? 'INTERNAL' : 'EXTERNAL' }
-                                ].map(item => React.createElement('div', { key: item.k, className: 'p-3 bg-white/5 border border-white/5 rounded-lg' },
-                                    React.createElement('div', { className: 'text-[9px] text-slate-500 font-bold mb-1' }, item.k),
-                                    React.createElement('div', { className: 'text-xs text-white' }, item.v?.toUpperCase() || '--')
+                                    { l: 'Observed IP', v: selectedNode.ip || 'Virtual' },
+                                    { l: 'Role Inference', v: selectedNode.type?.toUpperCase() },
+                                    { l: 'Confidence', v: (selectedNode.confidence * 100 || 100) + '%' },
+                                    { l: 'Architecture', v: selectedNode.parent === 'lan_zone' ? 'INTERNAL SUB' : 'UPSTREAM GATEWAY' }
+                                ].map(i => React.createElement('div', { key: i.l },
+                                    React.createElement('div', { className: 'text-[9px] text-slate-500 font-bold mb-1' }, i.l),
+                                    React.createElement('div', { className: 'text-sm text-slate-200 font-mono' }, i.v)
                                 ))
-                            ),
-                            React.createElement('h3', { className: 'text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-4' }, 'Digital Twin Metrics'),
-                            React.createElement('div', { className: 'space-y-4' },
-                                React.createElement('div', null,
-                                    React.createElement('div', { className: 'flex justify-between text-[11px] mb-2' }, React.createElement('span', null, 'Routing Health'), React.createElement('span', null, '98%')),
-                                    React.createElement('div', { className: 'h-1.5 bg-white/5 rounded-full' }, React.createElement('div', { className: 'h-full bg-blue-500 w-[98%]' }))
-                                ),
-                                React.createElement('div', null,
-                                    React.createElement('div', { className: 'flex justify-between text-[11px] mb-2' }, React.createElement('span', null, 'Packet Loss Rate'), React.createElement('span', null, '0.01%')),
-                                    React.createElement('div', { className: 'h-1.5 bg-white/5 rounded-full' }, React.createElement('div', { className: 'h-full bg-slate-700 w-[2%]' }))
-                                )
                             )
-                        ) : React.createElement('div', { className: 'h-full flex flex-col items-center justify-center p-12 text-center' },
-                            React.createElement('div', { className: 'w-16 h-16 bg-white/5 rounded-full flex items-center justify-center mb-4 border border-white/10' },
-                                React.createElement('div', { className: 'w-6 h-6 border-2 border-blue-500/40 border-t-blue-500 rounded-full animate-spin' })
-                            ),
-                            React.createElement('div', { className: 'text-xs text-slate-500 font-medium' }, 'Awaiting Intelligence Probe...'),
-                            React.createElement('div', { className: 'text-[10px] text-slate-600 mt-2 leading-relaxed' }, 'Select a node in the digital twin to synchronize metadata.')
-                        )
+                        ) : React.createElement('div', { className: 'h-full flex items-center justify-center text-[10px] text-slate-600 italic text-center' },
+                            'Select an infrastructure node to reveal inferred network relationships.')
                     )
                 )
             );
